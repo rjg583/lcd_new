@@ -1,0 +1,17 @@
+../Core/Src/main.c:35:6:LCR_MicroDelay	8	static
+../Core/Src/main.c:84:6:LCD_Set_Data	0	static
+../Core/Src/main.c:113:6:LCR_LCD_Write.part.0	24	static
+../Core/Src/main.c:92:6:LCD_Set_RS	0	static
+../Core/Src/main.c:101:6:LCD_Set_E	0	static
+../Core/Src/main.c:105:9:LCR_LCD_IsBusy	8	static
+../Core/Src/main.c:113:6:LCR_LCD_Write	0	static
+../Core/Src/main.c:130:6:PB_LCD_Set_As_Output	16	static
+../Core/Src/main.c:138:6:LCR_LCD_Init	24	static
+../Core/Src/main.c:238:6:LCR_LCD_Clear	8	static
+../Core/Src/main.c:242:6:LCR_LCD_GoToXY	16	static
+../Core/Src/main.c:251:6:LCR_LCD_WriteChar	8	static
+../Core/Src/main.c:256:6:LCR_LCD_WriteString	24	static
+../Core/Src/main.c:263:6:LCR_LCD_DefineChar	24	static
+../Core/Src/main.c:386:6:SystemClock_Config	88	static,ignoring_inline_asm
+../Core/Src/main.c:316:5:main	24	static,ignoring_inline_asm
+../Core/Src/main.c:506:6:Error_Handler	0	static,ignoring_inline_asm
