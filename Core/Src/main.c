@@ -28,6 +28,8 @@
 #include "stdint.h"  // Required for uint32_t etc.
 #include "stm32g4xx_hal.h"
 #include <stdbool.h>  // Required for bool, true and false
+#include <pthread.h>
+#include <semaphore.h>
 
 // PB_LCD_Microdelay attempts to delay by the requested number of microseconds
 // (The factors were determined experimentally for the STM32F discovery
