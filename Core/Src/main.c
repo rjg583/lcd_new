@@ -29,7 +29,7 @@
 #include "stm32g4xx_hal.h"
 #include <stdbool.h>  // Required for bool, true and false
 #include <pthread.h>
-#include <semaphore.h>
+
 
 // PB_LCD_Microdelay attempts to delay by the requested number of microseconds
 // (The factors were determined experimentally for the STM32F discovery
@@ -255,6 +255,11 @@ void LCR_LCD_DefineChar (int ch, char *data) {
 	}
 	LCR_LCD_Write(WRITE_INSTRUCTION, 0x80);
 }
+
+//Potentiometers
+
+
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -275,7 +280,11 @@ void LCR_LCD_DefineChar (int ch, char *data) {
 /* Private variables ---------------------------------------------------------*/
 
 COM_InitTypeDef BspCOMInit;
+ADC_HandleTypeDef hadc1;
+
 I2C_HandleTypeDef hi2c1;
+
+UART_HandleTypeDef huart4;
 
 /* USER CODE BEGIN PV */
 
@@ -285,6 +294,8 @@ I2C_HandleTypeDef hi2c1;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
+static void MX_ADC1_Init(void);
+static void MX_UART4_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -292,6 +303,75 @@ static void MX_I2C1_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+uint32_t rxStuffHereFlag = 0;
+void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
+    if (huart->Instance == USART1) {
+        // 'Size' gives you the exact number of bytes actually received
+        // Process data up to rx_buffer[Size - 1]
+    	rxStuffHereFlag = Size;
+
+    	// Abort any remaining DMA transfer before re-initiating
+        HAL_UART_AbortReceive(huart);
+
+        // Re-start reception
+        HAL_UARTEx_ReceiveToIdle_DMA(&huart1, UART_rxBuffer, UART_MAX_SIZE);
+    }
+}
+
+uint32_t Read_ADC_Channel(uint32_t channel) {
+    ADC_ChannelConfTypeDef sConfig = {0};
+    sConfig.Channel = channel;
+    sConfig.Rank = ADC_REGULAR_RANK_1;
+    sConfig.SamplingTime = ADC_SAMPLETIME_47CYCLES_5;
+    sConfig.SingleDiff = ADC_SINGLE_ENDED;
+    sConfig.OffsetNumber = ADC_OFFSET_NONE;
+    sConfig.Offset = 0;
+
+    if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK) {
+        Error_Handler();
+    }
+
+    HAL_ADC_Start(&hadc1);
+    HAL_ADC_PollForConversion(&hadc1, 10);
+    uint32_t val = HAL_ADC_GetValue(&hadc1);
+    HAL_ADC_Stop(&hadc1);
+
+    return val; // Returns 0 to 4095 (12-bit resolution)
+}
+
+int wavetype=0;
+void toggleWavetypes(){
+	LCR_LCD_Clear();
+	wavetype++;
+	LCR_LCD_GoToXY(0, 0);
+	LCR_LCD_WriteString("Wave type:", 16);
+	if (wavetype==1){
+		LCR_LCD_GoToXY(0, 1);
+		LCR_LCD_WriteString("Sine ", 16);
+
+	}
+	if (wavetype==2){
+			LCR_LCD_GoToXY(0, 1);
+			LCR_LCD_WriteString("Square ", 16);
+
+		}
+	if (wavetype==3){
+			LCR_LCD_GoToXY(0, 1);
+			LCR_LCD_WriteString("Triangle ", 16);
+
+
+		}
+	if (wavetype==4){
+			LCR_LCD_GoToXY(0, 1);
+			LCR_LCD_WriteString("Sawtooth", 16);
+
+		}
+	if (wavetype==5){
+			wavetype=1;
+			LCR_LCD_GoToXY(0, 1);
+			LCR_LCD_WriteString("Sine ", 16);
+		}
+}
 /* USER CODE END 0 */
 
 /**
@@ -324,13 +404,18 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_I2C1_Init();
+  MX_ADC1_Init();
+  MX_UART4_Init();
   /* USER CODE BEGIN 2 */
   HAL_Delay(50);
   LCR_LCD_Init();
+  HAL_Delay(50);
+  LCR_LCD_Init();
+  HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
   /* USER CODE END 2 */
 
   /* Initialize leds */
-
+  BSP_LED_Init(LED_GREEN);
 
   /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
   BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
@@ -348,15 +433,46 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-
+  char lcd_buf[17]; // 16 chars + null terminator for a 16x2 LCD
   LCR_LCD_Clear();
-  LCR_LCD_WriteString ("SOUNDJUNGL", 10);
+  
+
+    
+
 
   while (1)
   {
 
-	      HAL_Delay(500);
+	    uint32_t pot1 = Read_ADC_Channel(ADC_CHANNEL_1); // PA0 (0 - 4095)
+      uint32_t pot2 = Read_ADC_Channel(ADC_CHANNEL_2); // PA1 (0 - 4095)
 
+      // Example: convert 0-4095 to 0-100%
+      uint32_t pot1_pct = (pot1 * 100) / 4095;
+      uint32_t pot2_pct = (pot2 * 100) / 4095;
+
+      // Print Pot 1 on Row 0
+      LCR_LCD_GoToXY(0, 0);
+      snprintf(lcd_buf, sizeof(lcd_buf), "P1:%4lu (%3lu%%)  ", pot1, pot1_pct);
+      LCR_LCD_WriteString(lcd_buf, 16);
+
+      // Print Pot 2 on Row 1
+      LCR_LCD_GoToXY(0, 1);
+      snprintf(lcd_buf, sizeof(lcd_buf), "P2:%4lu (%3lu%%)  ", pot2, pot2_pct);
+      LCR_LCD_WriteString(lcd_buf, 16);
+
+      // Check if button on PA4 is pressed (active-low)
+            if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET)
+            {
+                HAL_Delay(20); // Simple debounce delay
+                if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET)
+                {
+                	toggleWavetypes();
+
+                    // Wait until button is released so it triggers once per press
+                    while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET);
+                }
+            }
+      HAL_Delay(100);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -411,6 +527,74 @@ void SystemClock_Config(void)
 }
 
 /**
+  * @brief ADC1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_ADC1_Init(void)
+{
+
+  /* USER CODE BEGIN ADC1_Init 0 */
+
+  /* USER CODE END ADC1_Init 0 */
+
+  ADC_MultiModeTypeDef multimode = {0};
+  ADC_ChannelConfTypeDef sConfig = {0};
+
+  /* USER CODE BEGIN ADC1_Init 1 */
+
+  /* USER CODE END ADC1_Init 1 */
+
+  /** Common config
+  */
+  hadc1.Instance = ADC1;
+  hadc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
+  hadc1.Init.Resolution = ADC_RESOLUTION_12B;
+  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+  hadc1.Init.GainCompensation = 0;
+  hadc1.Init.ScanConvMode = ADC_SCAN_DISABLE;
+  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  hadc1.Init.LowPowerAutoWait = DISABLE;
+  hadc1.Init.ContinuousConvMode = DISABLE;
+  hadc1.Init.NbrOfConversion = 1;
+  hadc1.Init.DiscontinuousConvMode = DISABLE;
+  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+  hadc1.Init.DMAContinuousRequests = DISABLE;
+  hadc1.Init.Overrun = ADC_OVR_DATA_PRESERVED;
+  hadc1.Init.OversamplingMode = DISABLE;
+  if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure the ADC multi-mode
+  */
+  multimode.Mode = ADC_MODE_INDEPENDENT;
+  if (HAL_ADCEx_MultiModeConfigChannel(&hadc1, &multimode) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure Regular Channel
+  */
+  sConfig.Channel = ADC_CHANNEL_1;
+  sConfig.Rank = ADC_REGULAR_RANK_1;
+  sConfig.SamplingTime = ADC_SAMPLETIME_2CYCLES_5;
+  sConfig.SingleDiff = ADC_SINGLE_ENDED;
+  sConfig.OffsetNumber = ADC_OFFSET_NONE;
+  sConfig.Offset = 0;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN ADC1_Init 2 */
+
+  /* USER CODE END ADC1_Init 2 */
+
+}
+
+/**
   * @brief I2C1 Initialization Function
   * @param None
   * @retval None
@@ -459,12 +643,61 @@ static void MX_I2C1_Init(void)
 }
 
 /**
+  * @brief UART4 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_UART4_Init(void)
+{
+
+  /* USER CODE BEGIN UART4_Init 0 */
+
+  /* USER CODE END UART4_Init 0 */
+
+  /* USER CODE BEGIN UART4_Init 1 */
+
+  /* USER CODE END UART4_Init 1 */
+  huart4.Instance = UART4;
+  huart4.Init.BaudRate = 115200;
+  huart4.Init.WordLength = UART_WORDLENGTH_8B;
+  huart4.Init.StopBits = UART_STOPBITS_1;
+  huart4.Init.Parity = UART_PARITY_NONE;
+  huart4.Init.Mode = UART_MODE_TX_RX;
+  huart4.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart4.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart4.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart4.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart4.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_MultiProcessor_Init(&huart4, 0, UART_WAKEUPMETHOD_IDLELINE) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetTxFifoThreshold(&huart4, UART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetRxFifoThreshold(&huart4, UART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_DisableFifoMode(&huart4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN UART4_Init 2 */
+
+  /* USER CODE END UART4_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
   */
 static void MX_GPIO_Init(void)
 {
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
   /* USER CODE BEGIN MX_GPIO_Init_1 */
 
   /* USER CODE END MX_GPIO_Init_1 */
@@ -474,6 +707,12 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOF_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
+
+  /*Configure GPIO pin : BTN_1_Pin */
+  GPIO_InitStruct.Pin = BTN_1_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(BTN_1_GPIO_Port, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 

@@ -61,8 +61,8 @@ all: main-build
 main-build: lcd_new.elf secondary-outputs
 
 # Tool invocations
-lcd_new.elf lcd_new.map: $(OBJS) $(USER_OBJS) C:\tmp\lcd_new\STM32G431RBTX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
-	arm-none-eabi-gcc -o "lcd_new.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\tmp\lcd_new\STM32G431RBTX_FLASH.ld" --specs=nosys.specs -Wl,-Map="lcd_new.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
+lcd_new.elf lcd_new.map: $(OBJS) $(USER_OBJS) C:\temp\lcd_new\STM32G431RBTX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
+	arm-none-eabi-gcc -o "lcd_new.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\temp\lcd_new\STM32G431RBTX_FLASH.ld" --specs=nosys.specs -Wl,-Map="lcd_new.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
 	@echo 'Finished building target: $@'
 	@echo ' '
 
