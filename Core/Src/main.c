@@ -29,7 +29,7 @@
 #include "stm32g4xx_hal.h"
 #include <stdbool.h>  // Required for bool, true and false
 #include <pthread.h>
-
+#include "my_music_utils.h"
 
 // PB_LCD_Microdelay attempts to delay by the requested number of microseconds
 // (The factors were determined experimentally for the STM32F discovery
@@ -269,7 +269,9 @@ void LCR_LCD_DefineChar (int ch, char *data) {
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define UART_MAX_SIZE 64
+#define AUDIO_BUF_SIZE 1024
+#define SAMPLE_RATE 44100
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -285,9 +287,16 @@ ADC_HandleTypeDef hadc1;
 I2C_HandleTypeDef hi2c1;
 
 UART_HandleTypeDef huart4;
+UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
+uint16_t audioBuffer[AUDIO_BUF_SIZE];
+uint32_t phasePointer = 0;
 
+volatile uint8_t fill_ping = 0;
+volatile uint8_t fill_pong = 0;
+
+uint8_t UART_rxBuffer[128];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -296,12 +305,15 @@ static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_UART4_Init(void);
+static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+uint8_t byte = UART_rxBuffer[0];
+uint8_t scale = (byte >> 7) & 0x01U;
 
 uint32_t rxStuffHereFlag = 0;
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
@@ -316,6 +328,91 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
         // Re-start reception
         HAL_UARTEx_ReceiveToIdle_DMA(&huart1, UART_rxBuffer, UART_MAX_SIZE);
     }
+}
+
+enum key{
+	error,
+	c,
+	csharp,
+	d,
+	dsharp,
+	e,
+	f,
+	fsharp,
+	g,
+	gsharp,
+	a,
+	asharp,
+	b
+
+};
+enum scaletype{
+	scale_error,
+	major,
+	natural_minor,
+	harmonic_minor,
+	major_pentatonic,
+	minor_pentatonic,
+	blues,
+	chromatic,
+	whole_tone,
+	Lydian,
+	Ionian,
+	Mixolydian,
+	Dorian,
+	Phrygian,
+	Locrian,
+	Reserved
+};
+
+const char *key_to_name(enum key k) {
+    switch (k) {
+        case error:  return "ERR";
+        case c:      return "C";
+        case csharp: return "C#";
+        case d:      return "D";
+        case dsharp: return "D#";
+        case e:      return "E";
+        case f:      return "F";
+        case fsharp: return "F#";
+        case g:      return "G";
+        case gsharp: return "G#";
+        case a:      return "A";
+        case asharp: return "A#";
+        case b:      return "B";
+        default:     return "ERR";
+    }
+}
+const char *scale_type_to_name(enum scaletype s) {
+    switch (s) {
+    	case scale_error:	   return "Error";
+        case major:            return "Major";
+        case natural_minor:    return "Nat Minor";
+        case harmonic_minor:   return "Harm Minor";
+        case major_pentatonic: return "Maj Pent";
+        case minor_pentatonic: return "Min Pent";
+        case blues:            return "Blues";
+        case chromatic:        return "Chromatic";
+        case whole_tone:       return "Whole Tone";
+        case Lydian:           return "Lydian";
+        case Ionian:           return "Ionian";
+        case Mixolydian:       return "Mixolydian";
+        case Dorian:           return "Dorian";
+        case Phrygian:         return "Phrygian";
+        case Locrian:          return "Locrian";
+        case Reserved:         return "Reserved";
+
+        default:                     return "ERR";
+    }
+}
+void lcd_print_key_and_scale(enum key k, enum scaletype s) {
+    char line[17]; // 16 chars + '\0' for a standard 16-column LCD
+
+    // Example output: "C# Harm Minor   "
+    snprintf(line, sizeof(line), "%-2s %-13s", key_to_name(k), scale_type_to_name(s));
+
+    LCR_LCD_GoToXY(0, 0);
+    LCR_LCD_WriteString(line);
 }
 
 uint32_t Read_ADC_Channel(uint32_t channel) {
@@ -406,6 +503,7 @@ int main(void)
   MX_I2C1_Init();
   MX_ADC1_Init();
   MX_UART4_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   HAL_Delay(50);
   LCR_LCD_Init();
@@ -436,12 +534,15 @@ int main(void)
   char lcd_buf[17]; // 16 chars + null terminator for a 16x2 LCD
   LCR_LCD_Clear();
   
-
+  uint8_t lastBassNote = 1;   // Set to default of 'C'
+  uint8_t lastChordRoot = 1;  // Set to default of 'C'
+  uint8_t currentTempo = 120; // Set to default of 120 bpm
     
 
 
   while (1)
   {
+	  lcd_print_key_and_scale(1,2);
 
 	    uint32_t pot1 = Read_ADC_Channel(ADC_CHANNEL_1); // PA0 (0 - 4095)
       uint32_t pot2 = Read_ADC_Channel(ADC_CHANNEL_2); // PA1 (0 - 4095)
@@ -687,6 +788,54 @@ static void MX_UART4_Init(void)
   /* USER CODE BEGIN UART4_Init 2 */
 
   /* USER CODE END UART4_Init 2 */
+
+}
+
+/**
+  * @brief USART1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART1_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART1_Init 0 */
+
+  /* USER CODE END USART1_Init 0 */
+
+  /* USER CODE BEGIN USART1_Init 1 */
+
+  /* USER CODE END USART1_Init 1 */
+  huart1.Instance = USART1;
+  huart1.Init.BaudRate = 115200;
+  huart1.Init.WordLength = UART_WORDLENGTH_8B;
+  huart1.Init.StopBits = UART_STOPBITS_1;
+  huart1.Init.Parity = UART_PARITY_NONE;
+  huart1.Init.Mode = UART_MODE_TX_RX;
+  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+  huart1.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  huart1.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  huart1.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_MultiProcessor_Init(&huart1, 0, UART_WAKEUPMETHOD_IDLELINE) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetTxFifoThreshold(&huart1, UART_TXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_SetRxFifoThreshold(&huart1, UART_RXFIFO_THRESHOLD_1_8) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_UARTEx_DisableFifoMode(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART1_Init 2 */
+
+  /* USER CODE END USART1_Init 2 */
 
 }
 
