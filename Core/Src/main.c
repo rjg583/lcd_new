@@ -290,6 +290,14 @@ UART_HandleTypeDef huart4;
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
+#define POT1_THRESHOLD 25U
+#define POT2_THRESHOLD 25U
+#define ADC_MAX        4095U
+
+uint32_t last_pot1 = 0xFFFFFFFFUL;
+uint32_t last_pot2 = 0xFFFFFFFFUL;
+char lcd_buf[17];
+
 uint16_t audioBuffer[AUDIO_BUF_SIZE];
 uint32_t phasePointer = 0;
 
@@ -312,8 +320,9 @@ static void MX_USART1_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-uint8_t byte = UART_rxBuffer[0];
-uint8_t scale = (byte >> 7) & 0x01U;
+
+uint8_t byte;
+uint8_t scale;
 
 uint32_t rxStuffHereFlag = 0;
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
@@ -387,10 +396,10 @@ const char *scale_type_to_name(enum scaletype s) {
     switch (s) {
     	case scale_error:	   return "Error";
         case major:            return "Major";
-        case natural_minor:    return "Nat Minor";
+        case natural_minor:    return "Natural Minor";
         case harmonic_minor:   return "Harm Minor";
-        case major_pentatonic: return "Maj Pent";
-        case minor_pentatonic: return "Min Pent";
+        case major_pentatonic: return "Major Pent";
+        case minor_pentatonic: return "Minor Pent";
         case blues:            return "Blues";
         case chromatic:        return "Chromatic";
         case whole_tone:       return "Whole Tone";
@@ -412,7 +421,7 @@ void lcd_print_key_and_scale(enum key k, enum scaletype s) {
     snprintf(line, sizeof(line), "%-2s %-13s", key_to_name(k), scale_type_to_name(s));
 
     LCR_LCD_GoToXY(0, 0);
-    LCR_LCD_WriteString(line);
+    LCR_LCD_WriteString(line, 16);
 }
 
 uint32_t Read_ADC_Channel(uint32_t channel) {
@@ -533,33 +542,69 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   char lcd_buf[17]; // 16 chars + null terminator for a 16x2 LCD
   LCR_LCD_Clear();
-  
-  uint8_t lastBassNote = 1;   // Set to default of 'C'
-  uint8_t lastChordRoot = 1;  // Set to default of 'C'
-  uint8_t currentTempo = 120; // Set to default of 120 bpm
-    
+  uint8_t byte = UART_rxBuffer[0];
+  uint8_t scale = (byte >> 7) & 0x01U;
+
 
 
   while (1)
   {
 	  lcd_print_key_and_scale(1,2);
 
-	    uint32_t pot1 = Read_ADC_Channel(ADC_CHANNEL_1); // PA0 (0 - 4095)
-      uint32_t pot2 = Read_ADC_Channel(ADC_CHANNEL_2); // PA1 (0 - 4095)
+	  uint32_t pot1 = 0;
+	 	  uint32_t pot2 = 0;
+	 	  uint8_t got_pot1 = 0;
+	 	  uint8_t got_pot2 = 0;
 
-      // Example: convert 0-4095 to 0-100%
-      uint32_t pot1_pct = (pot1 * 100) / 4095;
-      uint32_t pot2_pct = (pot2 * 100) / 4095;
+	 	  if (HAL_ADC_Start(&hadc1) == HAL_OK)
+	 	  {
+	 	    /* Rank 1: Potentiometer 1 */
+	 	    if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK)
+	 	    {
+	 	      pot1 = HAL_ADC_GetValue(&hadc1);
+	 	      got_pot1 = 1;
+	 	    }
 
-      // Print Pot 1 on Row 0
-      LCR_LCD_GoToXY(0, 0);
-      snprintf(lcd_buf, sizeof(lcd_buf), "P1:%4lu (%3lu%%)  ", pot1, pot1_pct);
-      LCR_LCD_WriteString(lcd_buf, 16);
+	 	    /* Rank 2: Potentiometer 2 */
+	 	    if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK)
+	 	    {
+	 	      pot2 = HAL_ADC_GetValue(&hadc1);
+	 	      got_pot2 = 1;
+	 	    }
 
-      // Print Pot 2 on Row 1
-      LCR_LCD_GoToXY(0, 1);
-      snprintf(lcd_buf, sizeof(lcd_buf), "P2:%4lu (%3lu%%)  ", pot2, pot2_pct);
-      LCR_LCD_WriteString(lcd_buf, 16);
+	 	    HAL_ADC_Stop(&hadc1);
+	 	  }
+
+	 	  uint32_t diff1 = (pot1 > last_pot1) ? (pot1 - last_pot1) : (last_pot1 - pot1);
+	 	  uint32_t diff2 = (pot2 > last_pot2) ? (pot2 - last_pot2) : (last_pot2 - pot2);
+
+	 	  uint8_t pot1_changed = (got_pot1 && (last_pot1 == 0xFFFFFFFFUL || diff1 >= POT1_THRESHOLD));
+	 	  uint8_t pot2_changed = (got_pot2 && (last_pot2 == 0xFFFFFFFFUL || diff2 >= POT2_THRESHOLD));
+
+	 	  if (pot1_changed || pot2_changed)
+	 	  {
+	 	    if (pot1_changed)
+	 	    {
+	 	      last_pot1 = pot1;
+	 	    }
+	 	    if (pot2_changed)
+	 	    {
+	 	      last_pot2 = pot2;
+	 	    }
+
+	 	    uint32_t pot1_pct = (last_pot1 * 100U) / ADC_MAX;
+	 	    uint32_t pot2_pct = (last_pot2 * 100U) / ADC_MAX;
+
+	 	    /* Row 0: Potentiometer 1 (exact 16 chars) */
+	 	    LCR_LCD_GoToXY(0, 0);
+	 	    snprintf(lcd_buf, sizeof(lcd_buf), "P1:%4lu (%3lu%%)  ", (unsigned long)last_pot1, (unsigned long)pot1_pct);
+	 	    LCR_LCD_WriteString(lcd_buf, 16);
+
+	 	    /* Row 1: Potentiometer 2 (exact 16 chars) */
+	 	    LCR_LCD_GoToXY(1, 0);
+	 	    snprintf(lcd_buf, sizeof(lcd_buf), "P2:%4lu (%3lu%%)  ", (unsigned long)last_pot2, (unsigned long)pot2_pct);
+	 	    LCR_LCD_WriteString(lcd_buf, 16);
+	 	  }
 
       // Check if button on PA4 is pressed (active-low)
             if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET)
@@ -573,6 +618,8 @@ int main(void)
                     while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET);
                 }
             }
+
+
       HAL_Delay(100);
     /* USER CODE END WHILE */
 
