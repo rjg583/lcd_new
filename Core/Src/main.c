@@ -324,6 +324,18 @@ static void MX_USART1_UART_Init(void);
 uint8_t byte;
 uint8_t scale;
 
+
+uint8_t msb_nibble; //scale type
+uint8_t lsb_nibble; // key type
+
+void extractUARTscale(){
+	uint8_t val = UART_rxBuffer[0];
+
+	  msb_nibble = (val >> 4) & 0x0FU; // Bits 4..7 (0..15)
+	  lsb_nibble = val & 0x0FU;
+}
+
+
 uint32_t rxStuffHereFlag = 0;
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
     if (huart->Instance == USART1) {
@@ -417,7 +429,7 @@ const char *scale_type_to_name(enum scaletype s) {
 void lcd_print_key_and_scale(enum key k, enum scaletype s) {
     char line[17]; // 16 chars + '\0' for a standard 16-column LCD
 
-    // Example output: "C# Harm Minor   "
+    // Example output: "C# Harmonic Minor   "
     snprintf(line, sizeof(line), "%-2s %-13s", key_to_name(k), scale_type_to_name(s));
 
     LCR_LCD_GoToXY(0, 0);
@@ -522,7 +534,7 @@ int main(void)
   /* USER CODE END 2 */
 
   /* Initialize leds */
-  BSP_LED_Init(LED_GREEN);
+
 
   /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
   BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
@@ -542,38 +554,24 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   char lcd_buf[17]; // 16 chars + null terminator for a 16x2 LCD
   LCR_LCD_Clear();
-  uint8_t byte = UART_rxBuffer[0];
-  uint8_t scale = (byte >> 7) & 0x01U;
+  byte = UART_rxBuffer[0];
+  scale = (byte >> 7) & 0x01U;
+#define POT1_CH ADC_CHANNEL_1
+#define POT2_CH ADC_CHANNEL_2
+
 
 
 
   while (1)
   {
-	  lcd_print_key_and_scale(1,2);
+	  	  extractUARTscale();
+	      lcd_print_key_and_scale(lsb_nibble,msb_nibble);
 
-	  uint32_t pot1 = 0;
-	 	  uint32_t pot2 = 0;
-	 	  uint8_t got_pot1 = 0;
-	 	  uint8_t got_pot2 = 0;
+	      uint32_t pot1 = Read_ADC_Channel(POT1_CH);
+	      uint32_t pot2 = Read_ADC_Channel(POT2_CH);
+	 	  uint8_t got_pot1 = 1;
+	 	  uint8_t got_pot2 = 1;
 
-	 	  if (HAL_ADC_Start(&hadc1) == HAL_OK)
-	 	  {
-	 	    /* Rank 1: Potentiometer 1 */
-	 	    if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK)
-	 	    {
-	 	      pot1 = HAL_ADC_GetValue(&hadc1);
-	 	      got_pot1 = 1;
-	 	    }
-
-	 	    /* Rank 2: Potentiometer 2 */
-	 	    if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK)
-	 	    {
-	 	      pot2 = HAL_ADC_GetValue(&hadc1);
-	 	      got_pot2 = 1;
-	 	    }
-
-	 	    HAL_ADC_Stop(&hadc1);
-	 	  }
 
 	 	  uint32_t diff1 = (pot1 > last_pot1) ? (pot1 - last_pot1) : (last_pot1 - pot1);
 	 	  uint32_t diff2 = (pot2 > last_pot2) ? (pot2 - last_pot2) : (last_pot2 - pot2);
@@ -581,33 +579,35 @@ int main(void)
 	 	  uint8_t pot1_changed = (got_pot1 && (last_pot1 == 0xFFFFFFFFUL || diff1 >= POT1_THRESHOLD));
 	 	  uint8_t pot2_changed = (got_pot2 && (last_pot2 == 0xFFFFFFFFUL || diff2 >= POT2_THRESHOLD));
 
-	 	  if (pot1_changed || pot2_changed)
-	 	  {
+
+	 	 uint32_t pot1_pct = (last_pot1 * 100U) / ADC_MAX; //pot percentage
+	 	 uint32_t pot2_pct = (last_pot2 * 100U) / ADC_MAX;
+
+
 	 	    if (pot1_changed)
 	 	    {
 	 	      last_pot1 = pot1;
+	 	     LCR_LCD_Clear();
+	 	     LCR_LCD_GoToXY(0, 0);
+	 	     snprintf(lcd_buf, sizeof(lcd_buf), "P1:%4lu", pot1_pct);
+	 	     LCR_LCD_WriteString(lcd_buf, 16);
+	 	     HAL_Delay(1000);
+
 	 	    }
+
 	 	    if (pot2_changed)
 	 	    {
 	 	      last_pot2 = pot2;
+	 	     LCR_LCD_Clear();
+	 	     LCR_LCD_GoToXY(0, 0);
+	 	     snprintf(lcd_buf, sizeof(lcd_buf), "P2:%4lu ", pot2_pct);
+	 	     LCR_LCD_WriteString(lcd_buf, 16);
+	 	     HAL_Delay(1000);
 	 	    }
 
-	 	    uint32_t pot1_pct = (last_pot1 * 100U) / ADC_MAX;
-	 	    uint32_t pot2_pct = (last_pot2 * 100U) / ADC_MAX;
-
-	 	    /* Row 0: Potentiometer 1 (exact 16 chars) */
-	 	    LCR_LCD_GoToXY(0, 0);
-	 	    snprintf(lcd_buf, sizeof(lcd_buf), "P1:%4lu (%3lu%%)  ", (unsigned long)last_pot1, (unsigned long)pot1_pct);
-	 	    LCR_LCD_WriteString(lcd_buf, 16);
-
-	 	    /* Row 1: Potentiometer 2 (exact 16 chars) */
-	 	    LCR_LCD_GoToXY(1, 0);
-	 	    snprintf(lcd_buf, sizeof(lcd_buf), "P2:%4lu (%3lu%%)  ", (unsigned long)last_pot2, (unsigned long)pot2_pct);
-	 	    LCR_LCD_WriteString(lcd_buf, 16);
-	 	  }
 
       // Check if button on PA4 is pressed (active-low)
-            if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET)
+       if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET)
             {
                 HAL_Delay(20); // Simple debounce delay
                 if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET)
